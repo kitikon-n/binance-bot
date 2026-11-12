@@ -60,7 +60,12 @@ export async function moveStopLoss(
   }
 }
 
-export async function processSignal(payload: any): Promise<void> {
+// opts.quantity: ขนาดตอนเปิด (เช่น scalp engine คำนวณจาก % ทุน) — webhook ส่งค่านี้ไม่ได้
+// ถ้าไม่ระบุใช้ strategies.fixed_quantity ตามเดิม, ตอนปิดใช้ขนาด position จริงเสมอ
+export async function processSignal(
+  payload: any,
+  opts: { quantity?: string | number } = {}
+): Promise<void> {
   const { strategy, secret, action, symbol, use_trend_filter = true } = payload;
   let signalRowId: string | undefined;
 
@@ -142,7 +147,7 @@ export async function processSignal(payload: any): Promise<void> {
 
     // 4) เช็ค position ก่อนปิด
     const isCloseAction = action === "close_long" || action === "close_short";
-    let quantityToUse = strat.fixed_quantity;
+    let quantityToUse = opts.quantity ?? strat.fixed_quantity;
 
     if (isCloseAction) {
       const { longAmt, shortAmt } = await getPositions(symbol);
