@@ -1,10 +1,64 @@
 import { supabase } from "./supabase.js";
 import {
   actionToOrder,
+  cancelStopLosses,
   getPositions,
   placeFuturesOrder,
+  placeStopLoss,
 } from "./binance.js";
 import { getTrends, checkTrendRule } from "./trend.js";
+
+const errMsg = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+// วาง SL บน Binance (ลองซ้ำ 1 ครั้ง) — คืนผลไว้บันทึกลง trades.binance_response
+async function setStopLoss(symbol: string, positionSide: "LONG" | "SHORT", sl: number) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const res = await placeStopLoss(symbol, positionSide, sl);
+      console.log(`[stopLoss] ${symbol} ${positionSide} SL @ ${res.triggerPrice} algoId=${res.algoId}`);
+      return { ok: true, ...res };
+    } catch (err) {
+      if (attempt >= 2) {
+        console.error(`[stopLoss] ${symbol} ${positionSide} SL @ ${sl} FAILED: ${errMsg(err)}`);
+        return { ok: false, error: errMsg(err), stop_price: sl };
+      }
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+  }
+}
+
+async function clearStopLoss(symbol: string, positionSide: "LONG" | "SHORT") {
+  try {
+    return { canceled: await cancelStopLosses(symbol, positionSide) };
+  } catch (err) {
+    console.error(`[stopLoss] cancel ${symbol} ${positionSide} failed: ${errMsg(err)}`);
+    return { error: errMsg(err) };
+  }
+}
+
+// เลื่อน SL (เช่น breakeven) — ทำเฉพาะเมื่อยังมี position ฝั่งนั้นอยู่จริง
+export async function moveStopLoss(
+  strategy: string,
+  symbol: string,
+  positionSide: "LONG" | "SHORT",
+  sl: number
+): Promise<void> {
+  try {
+    const { data: strat } = await supabase
+      .from("strategies")
+      .select("enabled")
+      .eq("name", strategy)
+      .single();
+    if (!strat?.enabled) return;
+
+    const { longAmt, shortAmt } = await getPositions(symbol);
+    if ((positionSide === "LONG" ? longAmt : shortAmt) === 0) return;
+
+    await setStopLoss(symbol, positionSide, sl);
+  } catch (err) {
+    console.error(`[stopLoss] move ${symbol} ${positionSide} failed: ${errMsg(err)}`);
+  }
+}
 
 export async function processSignal(payload: any): Promise<void> {
   const { strategy, secret, action, symbol, use_trend_filter = true } = payload;
@@ -95,6 +149,8 @@ export async function processSignal(payload: any): Promise<void> {
       const currentAmt = action === "close_long" ? longAmt : shortAmt;
 
       if (currentAmt === 0) {
+        // position อาจโดน SL บน Binance ไปแล้ว → เก็บ SL ที่ค้าง (ถ้ามี)
+        const stopLoss = await clearStopLoss(symbol, positionSide as "LONG" | "SHORT");
         await supabase.from("trades").insert({
           signal_id: signalRowId,
           strategy_name: strategy,
@@ -106,6 +162,7 @@ export async function processSignal(payload: any): Promise<void> {
             reason: `No ${positionSide} position to close`,
             longAmt,
             shortAmt,
+            stop_loss: stopLoss,
           },
         });
         await supabase
@@ -133,6 +190,14 @@ export async function processSignal(payload: any): Promise<void> {
       quantity: quantityToUse,
     });
 
+    // 5.5) SL บน Binance: เปิด → วาง STOP_MARKET ที่ levels.sl, ปิด → ยกเลิก SL ฝั่งนั้น
+    const levelSl = Number(payload.levels?.sl);
+    const stopLoss = isCloseAction
+      ? await clearStopLoss(symbol, positionSide as "LONG" | "SHORT")
+      : Number.isFinite(levelSl) && levelSl > 0
+        ? await setStopLoss(symbol, positionSide as "LONG" | "SHORT", levelSl)
+        : null;
+
     // 6) บันทึก success
     await supabase.from("trades").insert({
       signal_id: signalRowId,
@@ -147,6 +212,7 @@ export async function processSignal(payload: any): Promise<void> {
         ...order,
         trend_at_execution: currentTrend,
         small_trend_at_execution: currentSmallTrend,
+        ...(stopLoss ? { stop_loss: stopLoss } : {}),
         ...(isCloseAction
           ? { close_mode: "reduce_by_quantity", position_amt_at_signal: quantityToUse }
           : {}),

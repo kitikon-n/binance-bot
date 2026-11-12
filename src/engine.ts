@@ -1,5 +1,5 @@
 import { supabase } from "./supabase.js";
-import { processSignal } from "./processor.js";
+import { moveStopLoss, processSignal } from "./processor.js";
 import {
   EmaCrossIndicator,
   HtfBias,
@@ -181,6 +181,32 @@ class StrategyRunner {
       });
       const res = this.applyMain(bar);
       if (res) await this.dispatch(bar, res);
+      await this.syncBreakeven(bar);
+    }
+  }
+
+  // breakeven ถูก trigger ใน indicator → เลื่อน SL บน Binance ตาม (ครั้งเดียวต่อไม้)
+  private beSynced: Record<"long" | "short", number> = { long: NaN, short: NaN };
+
+  private async syncBreakeven(bar: Bar) {
+    if (!this.settings.use_breakeven) return;
+    const snap = this.ind.snapshot();
+    const sides = [
+      { key: "long" as const, lv: snap.long, positionSide: "LONG" as const },
+      { key: "short" as const, lv: snap.short, positionSide: "SHORT" as const },
+    ];
+    for (const { key, lv, positionSide } of sides) {
+      if (!lv?.be || this.beSynced[key] === lv.entry) continue;
+      this.beSynced[key] = lv.entry;
+      this.log(`move SL ${positionSide} → breakeven ${lv.sl}`);
+      this.pushEvent({
+        time: new Date().toISOString(),
+        barTime: bar.openTime,
+        action: `move_sl_${key}`,
+        price: lv.sl,
+        reason: "breakeven",
+      });
+      await moveStopLoss(this.settings.strategy_name, this.symbol, positionSide, lv.sl);
     }
   }
 

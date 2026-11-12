@@ -16,7 +16,7 @@ function sign(queryString: string): string {
 // ─── Signed HTTP request ──────────────────────────────────────
 
 async function signedRequest(
-  method: "GET" | "POST",
+  method: "GET" | "POST" | "DELETE",
   endpoint: string,
   params: Record<string, string | number> = {}
 ) {
@@ -121,6 +121,118 @@ export async function placeFuturesOrder(
   params: Record<string, string | number>
 ) {
   return await signedRequest("POST", "/fapi/v1/order", params);
+}
+
+// ─── Stop loss (Algo / conditional order) ─────────────────────
+// ตั้งแต่ 2025-12-09 STOP_MARKET ต้องส่งผ่าน /fapi/v1/algoOrder
+// (/fapi/v1/order จะตอบ -4120) และแก้ไข order ที่ยังไม่ trigger ไม่ได้ → ต้องวางใหม่แล้วยกเลิกตัวเก่า
+
+const tickCache = new Map<string, number>();
+
+async function getTickSize(symbol: string): Promise<number> {
+  const cached = tickCache.get(symbol);
+  if (cached) return cached;
+  const res = await fetch(`${BINANCE_BASE_URL}/fapi/v1/exchangeInfo`);
+  if (!res.ok) throw new Error(`exchangeInfo HTTP ${res.status}`);
+  const info = await res.json();
+  for (const s of info.symbols ?? []) {
+    const f = s.filters?.find((x: any) => x.filterType === "PRICE_FILTER");
+    if (f) tickCache.set(s.symbol, parseFloat(f.tickSize));
+  }
+  const tick = tickCache.get(symbol);
+  if (!tick) throw new Error(`tickSize not found for ${symbol}`);
+  return tick;
+}
+
+function roundToTick(price: number, tick: number): string {
+  const decimals = Math.max(0, Math.round(-Math.log10(tick)));
+  return (Math.round(price / tick) * tick).toFixed(decimals);
+}
+
+export interface StopOrder {
+  algoId: number;
+  triggerPrice: number;
+  positionSide: string;
+}
+
+export async function getStopLosses(symbol: string, positionSide: "LONG" | "SHORT"): Promise<StopOrder[]> {
+  const orders = await signedRequest("GET", "/fapi/v1/openAlgoOrders", { symbol });
+  const list: any[] = Array.isArray(orders) ? orders : orders?.orders ?? [];
+  return list
+    .filter(
+      (o) =>
+        o.positionSide === positionSide &&
+        (o.orderType ?? o.type) === "STOP_MARKET" &&
+        String(o.clientAlgoId ?? "").startsWith("bot_sl_")
+    )
+    .map((o) => ({ algoId: o.algoId, triggerPrice: parseFloat(o.triggerPrice), positionSide: o.positionSide }));
+}
+
+export async function cancelAlgoOrder(algoId: number) {
+  return await signedRequest("DELETE", "/fapi/v1/algoOrder", { algoId });
+}
+
+function postStopMarket(symbol: string, positionSide: "LONG" | "SHORT", triggerPrice: string) {
+  return signedRequest("POST", "/fapi/v1/algoOrder", {
+    algoType: "CONDITIONAL",
+    symbol,
+    side: positionSide === "LONG" ? "SELL" : "BUY",
+    positionSide,
+    type: "STOP_MARKET",
+    triggerPrice,
+    closePosition: "true", // ปิดทั้งฝั่ง + Binance ยกเลิกให้เองเมื่อ position ปิด
+    workingType: "CONTRACT_PRICE", // ตรงกับ engine/backtest ที่ใช้ high/low ของ last price
+    priceProtect: "true",
+    clientAlgoId: `bot_sl_${positionSide[0]}_${Date.now()}`,
+  });
+}
+
+// Binance ให้มี closePosition-stop ได้ฝั่งละ 1 ตัว (-4130) → ยกเลิกตัวเก่าก่อน แล้ววางใหม่
+// ถ้าวางใหม่ไม่ผ่าน (เช่น -2021 ราคาเลยจุด trigger ไปแล้ว) → วาง SL เดิมกลับ ไม่ปล่อย position โล่ง
+export async function placeStopLoss(
+  symbol: string,
+  positionSide: "LONG" | "SHORT",
+  stopPrice: number
+): Promise<{ algoId: number; triggerPrice: string; canceled: number[] }> {
+  const tick = await getTickSize(symbol);
+  const triggerPrice = roundToTick(stopPrice, tick);
+  const old = await getStopLosses(symbol, positionSide);
+
+  const canceled: number[] = [];
+  for (const o of old) {
+    await cancelAlgoOrder(o.algoId);
+    canceled.push(o.algoId);
+  }
+
+  try {
+    const order = await postStopMarket(symbol, positionSide, triggerPrice);
+    return { algoId: order.algoId, triggerPrice, canceled };
+  } catch (err) {
+    const prev = old[0];
+    if (prev) {
+      try {
+        await postStopMarket(symbol, positionSide, roundToTick(prev.triggerPrice, tick));
+        console.error(`[binance] new SL ${triggerPrice} rejected — restored previous SL ${prev.triggerPrice}`);
+      } catch (restoreErr) {
+        console.error(`[binance] restore SL ${prev.triggerPrice} FAILED: ${restoreErr}`);
+      }
+    }
+    throw err;
+  }
+}
+
+export async function cancelStopLosses(symbol: string, positionSide: "LONG" | "SHORT"): Promise<number[]> {
+  const old = await getStopLosses(symbol, positionSide);
+  const canceled: number[] = [];
+  for (const o of old) {
+    try {
+      await cancelAlgoOrder(o.algoId);
+      canceled.push(o.algoId);
+    } catch (err) {
+      console.error(`[binance] cancel SL ${o.algoId} failed: ${err}`);
+    }
+  }
+  return canceled;
 }
 
 export function actionToOrder(action: string) {
