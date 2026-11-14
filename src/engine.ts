@@ -14,17 +14,32 @@ import {
   subscribeKlines,
   type KlineSubscription,
 } from "./market/klines.js";
+import type { MacdSettings, MacdSnapshot } from "./indicators/macd.js";
+import { MacdRunner } from "./macdRunner.js";
 
 // ─── Types ────────────────────────────────────────────────────
 
-export interface IndicatorSettingsRow extends EmaCrossSettings {
+export type StrategyType = "ema_cross" | "macd";
+
+export interface IndicatorSettingsRow extends EmaCrossSettings, MacdSettings {
   strategy_name: string;
   enabled: boolean;
+  strategy_type: StrategyType;
   interval: string;
   bias_symbol: string;
   htf_interval: string;
   htf_swing_len: number;
+  macd_trend_interval: string;
+  macd_trend_fast: number;
+  macd_trend_slow: number;
+  macd_trend_signal: number;
   updated_at?: string;
+}
+
+export interface Runner {
+  start(): Promise<void>;
+  stop(): void;
+  status(): RunnerStatus;
 }
 
 export interface EngineEvent {
@@ -36,6 +51,7 @@ export interface EngineEvent {
 }
 
 export interface RunnerStatus {
+  type: StrategyType;
   strategy: string;
   symbol: string;
   interval: string;
@@ -43,7 +59,7 @@ export interface RunnerStatus {
   error: string | null;
   connected: boolean;
   startedAt: string | null;
-  indicator: EmaCrossSnapshot | null;
+  indicator: EmaCrossSnapshot | MacdSnapshot | null;
   events: EngineEvent[];
 }
 
@@ -53,7 +69,7 @@ const RETRY_MS = 60_000;
 
 // ─── Runner: 1 ตัวต่อ strategy ────────────────────────────────
 
-class StrategyRunner {
+class StrategyRunner implements Runner {
   private ind: EmaCrossIndicator;
   private bias: HtfBias;
   private biasHist: { closeTime: number; trend: number }[] = [];
@@ -149,6 +165,7 @@ class StrategyRunner {
 
   status(): RunnerStatus {
     return {
+      type: "ema_cross",
       strategy: this.settings.strategy_name,
       symbol: this.symbol,
       interval: this.settings.interval,
@@ -304,7 +321,7 @@ class StrategyRunner {
 
 // ─── Engine registry ──────────────────────────────────────────
 
-const runners = new Map<string, StrategyRunner>();
+const runners = new Map<string, Runner>();
 
 async function loadAndStart(strategyName: string) {
   const { data: row, error } = await supabase
@@ -322,7 +339,11 @@ async function loadAndStart(strategyName: string) {
     .single();
   if (stratErr || !strat) throw new Error(`Strategy not found: ${strategyName}`);
 
-  const runner = new StrategyRunner(row as IndicatorSettingsRow, strat.symbol, strat.webhook_secret);
+  const settings = row as IndicatorSettingsRow;
+  const runner: Runner =
+    settings.strategy_type === "macd"
+      ? new MacdRunner(settings, strat.symbol, strat.webhook_secret)
+      : new StrategyRunner(settings, strat.symbol, strat.webhook_secret);
   runners.set(strategyName, runner);
   void runner.start();
 }

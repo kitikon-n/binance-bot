@@ -47,7 +47,7 @@ Binance account must be in **Hedge Mode** (dual position side) — every order s
 
 ### Database (Supabase SQL Editor, run manually)
 
-`sql/001_indicator_settings.sql` then `sql/002_breakeven.sql` create `indicator_settings`.
+`sql/001_indicator_settings.sql`, `sql/002_breakeven.sql`, then `sql/003_macd.sql` (adds `strategy_type` + MACD columns) create `indicator_settings`.
 The other tables have **no migration file in the repo**. Columns the code uses:
 
 | Table | Columns used by code |

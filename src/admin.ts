@@ -2,12 +2,13 @@ import { readFile } from "node:fs/promises";
 import type { FastifyInstance } from "fastify";
 import { supabase } from "./supabase.js";
 import { engineStatus, reloadEngine } from "./engine.js";
-import { VALID_INTERVALS } from "./market/klines.js";
+import { VALID_INTERVALS, intervalMs } from "./market/klines.js";
 import { getAccountSummary } from "./binance.js";
 
 // ค่า default = ค่าเดียวกับ input ใน Pine Script
 export const DEFAULT_SETTINGS = {
   enabled: false,
+  strategy_type: "ema_cross",
   interval: "1m",
   ema_fast: 9,
   ema_slow: 21,
@@ -34,6 +35,15 @@ export const DEFAULT_SETTINGS = {
   use_close_opp: true,
   allow_long: true,
   allow_short: true,
+  // MACD 2 TF (strategy_type = macd) — TF เข้า = interval
+  macd_trend_interval: "15m",
+  macd_trend_fast: 12,
+  macd_trend_slow: 26,
+  macd_trend_signal: 9,
+  macd_entry_fast: 12,
+  macd_entry_slow: 26,
+  macd_entry_signal: 9,
+  macd_hist_threshold: 80,
 };
 
 const int = (minimum: number, maximum: number) => ({ type: "integer", minimum, maximum });
@@ -46,6 +56,7 @@ const settingsSchema = {
   required: Object.keys(DEFAULT_SETTINGS),
   properties: {
     enabled: bool,
+    strategy_type: { type: "string", enum: ["ema_cross", "macd"] },
     interval: { type: "string", enum: VALID_INTERVALS },
     ema_fast: int(1, 500),
     ema_slow: int(1, 500),
@@ -72,8 +83,34 @@ const settingsSchema = {
     use_close_opp: bool,
     allow_long: bool,
     allow_short: bool,
+    macd_trend_interval: { type: "string", enum: VALID_INTERVALS },
+    macd_trend_fast: int(1, 500),
+    macd_trend_slow: int(1, 500),
+    macd_trend_signal: int(1, 500),
+    macd_entry_fast: int(1, 500),
+    macd_entry_slow: int(1, 500),
+    macd_entry_signal: int(1, 500),
+    macd_hist_threshold: numb(0, 1_000_000),
   },
 };
+
+// คืนข้อความ error หรือ null
+function validateSettings(b: typeof DEFAULT_SETTINGS): string | null {
+  if (b.strategy_type === "macd") {
+    if (b.macd_trend_fast >= b.macd_trend_slow) return "MACD trend: Fast ต้องน้อยกว่า Slow";
+    if (b.macd_entry_fast >= b.macd_entry_slow) return "MACD entry: Fast ต้องน้อยกว่า Slow";
+    if (intervalMs(b.macd_trend_interval) <= intervalMs(b.interval))
+      return "Trend timeframe ต้องใหญ่กว่า timeframe สัญญาณเข้า";
+    return null;
+  }
+  if (b.ema_fast >= b.ema_slow) return "Fast EMA ต้องน้อยกว่า Slow EMA";
+  if (b.use_breakeven && b.use_close_tp1 && b.be_trigger_r >= b.rr1)
+    return "BE trigger ต้องน้อยกว่า TP1 (RR) ไม่งั้น TP1 ปิดก่อนทุกครั้ง";
+  // SL ใหม่ (entry ± offset) ต้องอยู่หลังราคาที่ trigger ไม่งั้นแท่งถัดไปโดนแทบทันที
+  if (b.use_breakeven && b.be_offset_pct >= b.be_trigger_r * b.sl_pct)
+    return `BE offset ต้องน้อยกว่า trigger × SL% (= ${(b.be_trigger_r * b.sl_pct).toFixed(3)}%)`;
+  return null;
+}
 
 const ADMIN_HTML = new URL("../public/admin.html", import.meta.url);
 
@@ -87,14 +124,15 @@ export async function adminRoutes(fastify: FastifyInstance) {
   fastify.get("/api/strategies", async () => {
     const [{ data: strats, error }, { data: settings }] = await Promise.all([
       supabase.from("strategies").select("name, symbol, enabled").order("name"),
-      supabase.from("indicator_settings").select("strategy_name, enabled"),
+      supabase.from("indicator_settings").select("strategy_name, enabled, strategy_type"),
     ]);
     if (error) throw new Error(error.message);
-    const byName = new Map((settings ?? []).map((s) => [s.strategy_name, s.enabled]));
+    const byName = new Map((settings ?? []).map((s) => [s.strategy_name, s]));
     return (strats ?? []).map((s) => ({
       ...s,
       indicator_configured: byName.has(s.name),
-      indicator_enabled: byName.get(s.name) ?? false,
+      indicator_enabled: byName.get(s.name)?.enabled ?? false,
+      indicator_type: byName.get(s.name)?.strategy_type ?? "ema_cross",
     }));
   });
 
@@ -108,7 +146,8 @@ export async function adminRoutes(fastify: FastifyInstance) {
         .maybeSingle();
       if (error) throw new Error(error.message);
       return {
-        settings: data ?? { strategy_name: req.params.strategy, ...DEFAULT_SETTINGS },
+        // merge defaults: แถวเก่าที่ยังไม่มีคอลัมน์ใหม่ก็แสดงค่า default ได้
+        settings: { strategy_name: req.params.strategy, ...DEFAULT_SETTINGS, ...(data ?? {}) },
         defaults: DEFAULT_SETTINGS,
         exists: !!data,
       };
@@ -121,21 +160,8 @@ export async function adminRoutes(fastify: FastifyInstance) {
     async (req, reply) => {
       const strategy = req.params.strategy;
       const body = req.body;
-      if (body.ema_fast >= body.ema_slow) {
-        return reply.code(400).send({ ok: false, error: "Fast EMA ต้องน้อยกว่า Slow EMA" });
-      }
-      if (body.use_breakeven && body.use_close_tp1 && body.be_trigger_r >= body.rr1) {
-        return reply
-          .code(400)
-          .send({ ok: false, error: "BE trigger ต้องน้อยกว่า TP1 (RR) ไม่งั้น TP1 ปิดก่อนทุกครั้ง" });
-      }
-      // SL ใหม่ (entry ± offset) ต้องอยู่หลังราคาที่ trigger ไม่งั้นแท่งถัดไปโดนแทบทันที
-      if (body.use_breakeven && body.be_offset_pct >= body.be_trigger_r * body.sl_pct) {
-        return reply.code(400).send({
-          ok: false,
-          error: `BE offset ต้องน้อยกว่า trigger × SL% (= ${(body.be_trigger_r * body.sl_pct).toFixed(3)}%)`,
-        });
-      }
+      const invalid = validateSettings(body);
+      if (invalid) return reply.code(400).send({ ok: false, error: invalid });
 
       const { data, error } = await supabase
         .from("indicator_settings")

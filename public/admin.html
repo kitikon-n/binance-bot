@@ -130,12 +130,52 @@
           <input type="checkbox" name="enabled" aria-label="enabled">
         </div>
         <div class="grid">
-          <label class="field"><span class="t">Timeframe</span>
+          <label class="field"><span class="t">Strategy type</span>
+            <select name="strategy_type">
+              <option value="ema_cross">EMA Cross</option>
+              <option value="macd">MACD 2 TF</option>
+            </select></label>
+          <label class="field"><span class="t" id="intervalLabel">Timeframe</span>
             <select name="interval"></select></label>
         </div>
       </div>
 
-      <div class="card">
+      <div class="card" data-type="macd">
+        <h2>Ⓜ① MACD Trend <span class="hint">ใช้ Signal Line ของแท่ง TF ใหญ่ที่ปิดแล้ว</span></h2>
+        <div class="grid">
+          <label class="field"><span class="t">Trend timeframe</span>
+            <select name="macd_trend_interval"></select></label>
+          <label class="field"><span class="t">Fast</span>
+            <input type="number" name="macd_trend_fast" min="1" max="500" step="1"></label>
+          <label class="field"><span class="t">Slow</span>
+            <input type="number" name="macd_trend_slow" min="1" max="500" step="1"></label>
+          <label class="field"><span class="t">Signal</span>
+            <input type="number" name="macd_trend_signal" min="1" max="500" step="1"></label>
+        </div>
+        <div style="color:var(--muted);font-size:12.5px;margin-top:8px">
+          Signal ขึ้นและอยู่เหนือ 0 = <span class="up">UP</span> → เปิดได้เฉพาะ LONG ·
+          Signal ลงและอยู่ใต้ 0 = <span class="down">DOWN</span> → เปิดได้เฉพาะ SHORT · นอกนั้นไม่เปิดไม้ใหม่</div>
+      </div>
+
+      <div class="card" data-type="macd">
+        <h2>Ⓜ② MACD Entry / Exit <span class="hint">TF = Timeframe ด้านบน</span></h2>
+        <div class="grid">
+          <label class="field"><span class="t">Fast</span>
+            <input type="number" name="macd_entry_fast" min="1" max="500" step="1"></label>
+          <label class="field"><span class="t">Slow</span>
+            <input type="number" name="macd_entry_slow" min="1" max="500" step="1"></label>
+          <label class="field"><span class="t">Signal</span>
+            <input type="number" name="macd_entry_signal" min="1" max="500" step="1"></label>
+          <label class="field" title="หน่วยเป็นราคา (USDT) — ต้องปรับตาม symbol"><span class="t">Histogram threshold (±)</span>
+            <input type="number" name="macd_hist_threshold" min="0" step="any"></label>
+        </div>
+        <div style="color:var(--muted);font-size:12.5px;margin-top:8px">
+          เข้า: Histogram ตัดขึ้นถึง ≥ +threshold และ trend UP → LONG / ตัดลงถึง ≤ −threshold และ trend DOWN → SHORT (ซ้อนไม้ได้)<br>
+          ออก: MACD Line วิ่งลงใต้ 0 → ปิด LONG ทั้งหมด / วิ่งขึ้นเหนือ 0 → ปิด SHORT ทั้งหมด<br>
+          <span class="flat">ไม่มี SL บน Binance</span></div>
+      </div>
+
+      <div class="card" data-type="ema_cross">
         <h2>① EMA Cross Engine</h2>
         <div class="grid">
           <label class="field" title="สั้น = ไว/สัญญาณบ่อย, ยาว = ช้า/สัญญาณน้อย"><span class="t">Fast EMA</span>
@@ -150,7 +190,7 @@
         </div>
       </div>
 
-      <div class="card">
+      <div class="card" data-type="ema_cross">
         <h2>①·5 EMA Slope Filter</h2>
         <div class="grid">
           <label class="toggle"><input type="checkbox" name="use_slope">
@@ -164,7 +204,7 @@
         </div>
       </div>
 
-      <div class="card">
+      <div class="card" data-type="ema_cross">
         <h2>② Volume Confirmation</h2>
         <div class="grid">
           <label class="toggle"><input type="checkbox" name="use_vol">
@@ -176,7 +216,7 @@
         </div>
       </div>
 
-      <div class="card">
+      <div class="card" data-type="ema_cross">
         <h2>③ BTC Leader Bias <span class="hint">ใช้แท่งที่ปิดแล้วเท่านั้น (ไม่ repaint)</span></h2>
         <div class="grid">
           <label class="toggle"><input type="checkbox" name="use_htf">
@@ -190,7 +230,7 @@
         </div>
       </div>
 
-      <div class="card">
+      <div class="card" data-type="ema_cross">
         <h2>④ SL / TP (fixed RR)</h2>
         <div class="grid">
           <label class="field" title="ระยะ SL เป็น % ของราคา — ฐานของ risk"><span class="t">SL distance (%)</span>
@@ -202,7 +242,7 @@
         </div>
       </div>
 
-      <div class="card">
+      <div class="card" data-type="ema_cross">
         <h2>④·5 Breakeven <span class="hint">เช็คตอนแท่งปิด, SL ใหม่มีผลแท่งถัดไป</span></h2>
         <div class="grid">
           <label class="toggle"><input type="checkbox" name="use_breakeven">
@@ -214,7 +254,7 @@
         </div>
       </div>
 
-      <div class="card">
+      <div class="card" data-type="ema_cross">
         <h2>⑤ Close Signal</h2>
         <div class="grid">
           <label class="toggle"><input type="checkbox" name="use_close_tp1"> ปิดเมื่อราคาแตะ TP1</label>
@@ -284,9 +324,17 @@ $("#themeBtn").onclick = () => {
   try { localStorage.setItem("theme", next); } catch {}
 };
 
-for (const name of ["interval", "htf_interval"]) {
+for (const name of ["interval", "htf_interval", "macd_trend_interval"]) {
   form.elements[name].innerHTML = INTERVALS.map((i) => `<option>${i}</option>`).join("");
 }
+
+// แสดงเฉพาะ card ของ strategy type ที่เลือก
+function applyType() {
+  const type = form.elements.strategy_type.value;
+  for (const el of document.querySelectorAll("[data-type]")) el.hidden = el.dataset.type !== type;
+  $("#intervalLabel").textContent = type === "macd" ? "Timeframe สัญญาณเข้า/ออก" : "Timeframe";
+}
+form.elements.strategy_type.onchange = applyType;
 
 // ─── helpers ───────────────────────────
 async function api(path, opts) {
@@ -306,6 +354,7 @@ function fillForm(s) {
     if (el.type === "checkbox") el.checked = !!s[el.name];
     else el.value = s[el.name];
   }
+  applyType();
 }
 function readForm() {
   const out = {};
@@ -330,7 +379,7 @@ async function loadStrategies() {
   let saved = null;
   try { saved = localStorage.getItem("strategy"); } catch {}
   sel.innerHTML = strategies.map((s) =>
-    `<option value="${esc(s.name)}">${esc(s.name)}${s.indicator_enabled ? " ●" : ""}</option>`).join("");
+    `<option value="${esc(s.name)}">${esc(s.name)}${s.indicator_type === "macd" ? " [MACD]" : ""}${s.indicator_enabled ? " ●" : ""}</option>`).join("");
   if (saved && strategies.some((s) => s.name === saved)) sel.value = saved;
   await loadSettings();
 }
@@ -358,11 +407,18 @@ $("#resetBtn").onclick = () => {
 form.onsubmit = async (e) => {
   e.preventDefault();
   const body = readForm();
-  if (body.ema_fast >= body.ema_slow) return setMsg("Fast EMA ต้องน้อยกว่า Slow EMA", "bad");
-  if (body.use_breakeven && body.use_close_tp1 && body.be_trigger_r >= body.rr1)
-    return setMsg("BE trigger ต้องน้อยกว่า TP1 (RR) ไม่งั้น TP1 ปิดก่อนทุกครั้ง", "bad");
-  if (body.use_breakeven && body.be_offset_pct >= body.be_trigger_r * body.sl_pct)
-    return setMsg(`BE offset ต้องน้อยกว่า trigger × SL% (= ${(body.be_trigger_r * body.sl_pct).toFixed(3)}%) ไม่งั้น SL ใหม่อยู่เหนือราคาที่ trigger`, "bad");
+  if (body.strategy_type === "macd") {
+    if (body.macd_trend_fast >= body.macd_trend_slow) return setMsg("MACD trend: Fast ต้องน้อยกว่า Slow", "bad");
+    if (body.macd_entry_fast >= body.macd_entry_slow) return setMsg("MACD entry: Fast ต้องน้อยกว่า Slow", "bad");
+    if (INTERVALS.indexOf(body.macd_trend_interval) <= INTERVALS.indexOf(body.interval))
+      return setMsg("Trend timeframe ต้องใหญ่กว่า timeframe สัญญาณเข้า", "bad");
+  } else {
+    if (body.ema_fast >= body.ema_slow) return setMsg("Fast EMA ต้องน้อยกว่า Slow EMA", "bad");
+    if (body.use_breakeven && body.use_close_tp1 && body.be_trigger_r >= body.rr1)
+      return setMsg("BE trigger ต้องน้อยกว่า TP1 (RR) ไม่งั้น TP1 ปิดก่อนทุกครั้ง", "bad");
+    if (body.use_breakeven && body.be_offset_pct >= body.be_trigger_r * body.sl_pct)
+      return setMsg(`BE offset ต้องน้อยกว่า trigger × SL% (= ${(body.be_trigger_r * body.sl_pct).toFixed(3)}%) ไม่งั้น SL ใหม่อยู่เหนือราคาที่ trigger`, "bad");
+  }
   if (body.enabled && !confirm("บันทึกและรีโหลด engine?\nengine จะเริ่มส่งคำสั่งจริงไป Binance เมื่อเกิดสัญญาณ")) return;
   $("#saveBtn").disabled = true;
   setMsg("กำลังบันทึก…");
@@ -371,7 +427,7 @@ form.onsubmit = async (e) => {
     const res = await api(`/api/indicator-settings/${encodeURIComponent(name)}`, { method: "PUT", body: JSON.stringify(body) });
     current = res.settings;
     const s = strategies.find((x) => x.name === name);
-    if (s) s.indicator_enabled = current.enabled;
+    if (s) { s.indicator_enabled = current.enabled; s.indicator_type = current.strategy_type; }
     setMsg("บันทึกแล้ว — engine กำลัง warm-up", "ok");
     setTimeout(refresh, 1500);
   } catch (err) {
@@ -408,8 +464,39 @@ function renderStatus(st) {
 
   const i = st.indicator;
   $("#barTime").textContent = i?.barTime ? "แท่งล่าสุด " + time(i.barTime) : "";
+  const errHtml = st.error ? `<div class="msg bad" style="margin-bottom:8px">${esc(st.error)}</div>` : "";
+  if (st.type === "macd") renderMacd(i, errHtml);
+  else renderEma(i, errHtml);
+
+  $("#events").innerHTML = st.events.length ? `<table><thead><tr><th>เวลาแท่ง</th><th>Action</th><th>ราคา</th><th>หมายเหตุ</th></tr></thead><tbody>${
+    st.events.map((e) => `<tr><td>${time(e.barTime)}</td><td>${esc(e.action)}</td><td class="mono">${fmt(e.price)}</td><td class="reason">${esc(e.reason || "")}</td></tr>`).join("")
+  }</tbody></table>` : '<div class="empty">ยังไม่มีสัญญาณตั้งแต่ engine เริ่ม</div>';
+}
+
+function macdTrendCell(t) {
+  return t === "UP" ? '<span class="up">UP ▲ (LONG only)</span>' : t === "DOWN" ? '<span class="down">DOWN ▼ (SHORT only)</span>' : '<span class="flat">NEUTRAL —</span>';
+}
+const signed = (v, d = 2) => (v == null ? "—" : `<span class="${v > 0 ? "up" : v < 0 ? "down" : ""}">${fmt(v, d)}</span>`);
+
+function renderMacd(i, errHtml) {
+  $("#dash").innerHTML = errHtml + (!i ? "" : `
+    <div class="stats">
+      <div class="stat"><div class="k">Trend (TF ใหญ่)</div><div class="v">${macdTrendCell(i.trend)}</div></div>
+      <div class="stat"><div class="k">ราคาปิด</div><div class="v mono">${fmt(i.close)}</div></div>
+      <div class="stat"><div class="k">Trend MACD / Signal</div><div class="v mono">${signed(i.trendMacd)} / ${signed(i.trendSignal)}</div></div>
+      <div class="stat"><div class="k">แท่ง trend ล่าสุด</div><div class="v mono" style="font-size:13px">${time(i.trendBarTime)}</div></div>
+      <div class="stat"><div class="k">Entry MACD / Signal</div><div class="v mono">${signed(i.macd)} / ${signed(i.signal)}</div></div>
+      <div class="stat"><div class="k">Entry Histogram (±${fmt(i.threshold, 2)})</div><div class="v mono">${signed(i.hist)}${
+        i.hist != null && Math.abs(i.hist) >= i.threshold ? ' <span class="tag blocked">≥ threshold</span>' : ""}</div></div>
+      <div class="stat"><div class="k">ไม้ซ้อน LONG / SHORT</div><div class="v mono"><span class="up">${i.longCount}</span> / <span class="down">${i.shortCount}</span></div></div>
+      <div class="stat"><div class="k">เข้า / ออก</div><div class="v mono">${i.entries} / ${i.exits}</div></div>
+    </div>
+    <div style="color:var(--muted);font-size:12px;margin-top:8px">เข้า/ออกนับรวมช่วง warm-up ย้อนหลัง · ไม้ซ้อนตาม engine (sync กับ Binance ตอนเริ่ม)</div>`);
+}
+
+function renderEma(i, errHtml) {
   const emaUp = i && i.emaFast != null && i.emaFast > i.emaSlow;
-  $("#dash").innerHTML = (st.error ? `<div class="msg bad" style="margin-bottom:8px">${esc(st.error)}</div>` : "") + (!i ? "" : `
+  $("#dash").innerHTML = errHtml + (!i ? "" : `
     <div class="stats">
       <div class="stat"><div class="k">EMA</div><div class="v ${emaUp ? "up" : "down"}">${emaUp ? "FAST>SLOW ▲" : "FAST<SLOW ▼"}</div></div>
       <div class="stat"><div class="k">ราคาปิด</div><div class="v mono">${fmt(i.close)}</div></div>
@@ -422,10 +509,6 @@ function renderStatus(st) {
     </div>
     <div class="levels">${levelBox("LONG", i.long, "up")}${levelBox("SHORT", i.short, "down")}</div>
     <div style="color:var(--muted);font-size:12px;margin-top:8px">TP/BE/SL นับรวมช่วง warm-up ย้อนหลัง</div>`);
-
-  $("#events").innerHTML = st.events.length ? `<table><thead><tr><th>เวลาแท่ง</th><th>Action</th><th>ราคา</th><th>หมายเหตุ</th></tr></thead><tbody>${
-    st.events.map((e) => `<tr><td>${time(e.barTime)}</td><td>${esc(e.action)}</td><td class="mono">${fmt(e.price)}</td><td class="reason">${esc(e.reason || "")}</td></tr>`).join("")
-  }</tbody></table>` : '<div class="empty">ยังไม่มีสัญญาณตั้งแต่ engine เริ่ม</div>';
 }
 
 function renderSignals(rows) {
