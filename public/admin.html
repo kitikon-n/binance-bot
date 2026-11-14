@@ -123,7 +123,7 @@
 <main>
   <!-- ─── Settings ─────────────────────────────────────────── -->
   <section>
-    <form id="form" autocomplete="off">
+    <form id="form" autocomplete="off" novalidate>
       <div class="card">
         <div class="master">
           <div><b>เปิดใช้ indicator engine</b><br><small style="color:var(--muted)">ปิด = bot ไม่ส่งสัญญาณเอง (webhook TradingView ยังรับได้)</small></div>
@@ -406,6 +406,12 @@ $("#resetBtn").onclick = () => {
 
 form.onsubmit = async (e) => {
   e.preventDefault();
+  // ตรวจ HTML validation เฉพาะช่องที่มองเห็น — ช่องใน card ที่ซ่อน (อีก strategy type)
+  // ถ้า invalid browser จะบล็อก submit เงียบ ๆ เพราะ focus ช่องที่ซ่อนไม่ได้
+  for (const el of form.elements) {
+    if (!el.name || el.closest("[hidden]")) continue;
+    if (!el.checkValidity()) { el.reportValidity(); return setMsg(`ค่าไม่ถูกต้อง: ${el.name}`, "bad"); }
+  }
   const body = readForm();
   if (body.strategy_type === "macd") {
     if (body.macd_trend_fast >= body.macd_trend_slow) return setMsg("MACD trend: Fast ต้องน้อยกว่า Slow", "bad");
