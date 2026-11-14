@@ -9,7 +9,6 @@ npm install        # Install dependencies
 npm run dev        # Dev mode with tsx watch + auto-reload
 npm run build      # Compile TypeScript → dist/
 npm start          # Run compiled output (production)
-npm run backtest:scalp -- --symbol BTCUSDT --days 90   # Backtest scalp engine (no DB row needed)
 ```
 
 No test suite exists. Validate changes by running `npm run dev` and sending test webhook payloads.
@@ -21,8 +20,6 @@ No test suite exists. Validate changes by running `npm run dev` and sending test
 **Entry point:** `src/index.ts` — registers webhook routes + admin plugin, starts the server, then calls `startEngine()`.
 
 **Signal sources:** signals reach `processSignal()` either from TradingView webhooks or from the built-in **indicator engine** (`src/engine.ts`), a port of the Pine "EMA Cross Indicator" that streams Binance klines itself (so no paid TradingView plan is needed). Engine signals send `use_trend_filter: false` — its own BTC bias filter replaces the `main_trends` filter.
-
-A second, independent **scalp engine** (`src/scalp/`, settings table `scalp_settings`, UI `/admin/scalp`) implements the `binance-1m-scalping` skill: Setups A (trend pullback), B (VWAP mean reversion), C (squeeze breakout), D (opening range breakout), E (session sweep) and F (NY continuation of the London trend). Each setup can be turned on per strategy, and entries are allowed only inside the Asia/London/NY windows (DST-aware via `Intl`; NY anchor 09:30 NYSE / 08:30 data / 08:20 COMEX; NYSE holidays skipped). Filters run in the skill's order: hard stop → time blocks → setup → cost. Per-symbol presets (XAUUSDT, NVDAUSDT) live in `src/scalp/presets.ts`. It shares only `market/klines.ts` and `processSignal()` (signals carry `source: "scalp"`), and it refuses to start on a symbol that an enabled EMA engine strategy also trades (Hedge Mode positions are per account × symbol). With `sizing = risk` it passes a risk-based quantity through `processSignal(payload, { quantity })`, which webhooks can't set.
 
 **Webhook endpoints:**
 - `POST /webhook/tradingview` — receives trade signals (open/close long/short)
@@ -46,15 +43,6 @@ A second, independent **scalp engine** (`src/scalp/`, settings table `scalp_sett
 | `src/indicators/ta.ts` | Streaming EMA/SMA/RMA/ATR/pivot matching Pine seeding |
 | `src/market/klines.ts` | Binance kline REST backfill + combined WS stream (closed bars only, reconnect + gap fill) |
 | `src/admin.ts` | `/admin` page + `/api/strategies`, `/api/indicator-settings/:strategy`, `/api/engine/status`, `/api/signals/recent` |
-| `src/scalp/settings.ts` | Scalp settings fields (single source for defaults, JSON schema and the `/admin/scalp` form) |
-| `src/scalp/strategy.ts` | `ScalpStrategy`: setups A–F, filters, invalidation exits, R accounting; used by engine and backtest |
-| `src/scalp/indicators.ts` | RSI, Stoch RSI, Bollinger, ADX, 1m→5m/15m aggregator, 15m EMA bias (separate from `indicators/ta.ts` to keep Pine parity) |
-| `src/scalp/sessions.ts` | Session open times from real timezones (Tokyo/Shanghai, London, New York), NYSE holidays, funding distance |
-| `src/scalp/presets.ts` | Per-symbol starting values (sessions, fee, funding, VWAP anchor) for XAUUSDT / NVDAUSDT |
-| `src/scalp/engine.ts` | One `ScalpRunner` per enabled `scalp_settings` row (1m warm-up 1500 bars → live → `processSignal`) |
-| `src/scalp/sizing.ts` | Risk-based quantity: equity × risk% / (stop + fee + slippage), rounded to `MARKET_LOT_SIZE` |
-| `src/scalp/routes.ts` | `/admin/scalp` (`public/scalp.html`), `/api/scalp-settings/:strategy`, `/api/scalp/status` |
-| `scripts/backtestScalp.ts` | Backtest per session × setup (`npm run backtest:scalp`) |
 
 **Trade flow in `processor.ts`:**
 1. Insert raw signal into `signals` table
@@ -73,7 +61,7 @@ A second, independent **scalp engine** (`src/scalp/`, settings table `scalp_sett
 
 ## Database (Supabase)
 
-Tables: `signals`, `strategies`, `trades`, `main_trends`, `main_trend_history`, `indicator_settings` (one row per strategy; schema in `sql/001_indicator_settings.sql`, run manually), `scalp_settings` (`sql/003_scalp_settings.sql` then `sql/004_scalp_setups.sql`, run manually; the engine merges missing columns with `SCALP_DEFAULTS`)
+Tables: `signals`, `strategies`, `trades`, `main_trends`, `main_trend_history`, `indicator_settings` (one row per strategy; schema in `sql/001_indicator_settings.sql`, run manually)
 
 Strategies are configured in the DB, not in code. Each strategy has: `name`, `symbol`, `enabled`, `secret`, `quantity`.
 

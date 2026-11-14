@@ -3,8 +3,6 @@ import { processSignal } from "./processor.js";
 import { updateMainTrend, updateSmallTrend } from "./trend.js";
 import { adminRoutes } from "./admin.js";
 import { startEngine } from "./engine.js";
-import { scalpRoutes } from "./scalp/routes.js";
-import { startScalpEngine } from "./scalp/engine.js";
 
 const TREND_SECRET = process.env.TREND_WEBHOOK_SECRET!;
 const PORT = parseInt(process.env.PORT ?? "3000", 10);
@@ -125,7 +123,6 @@ fastify.post("/webhook/small-trend", async (request, reply) => {
 // ─── Admin UI + API (ไม่มี auth — อย่าเผยแพร่ URL) ─────────────
 
 fastify.register(adminRoutes);
-fastify.register(scalpRoutes); // 1m session scalp engine: /admin/scalp
 
 // ─── Start server ─────────────────────────────────────────────
 
@@ -137,8 +134,6 @@ async function start() {
 
     // indicator engine: ดึงราคาจาก Binance แล้วส่งสัญญาณเอง (แทน TradingView)
     await startEngine();
-    // scalp engine (skill binance-1m-scalping) — แยกตาราง scalp_settings
-    await startScalpEngine();
   } catch (err) {
     fastify.log.error(err);
     process.exit(1);
