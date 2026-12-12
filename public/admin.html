@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>EMAx Bot Admin</title>
+<title>Futures Bot Admin</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
@@ -108,12 +108,24 @@
   .tag.blocked, .tag.skipped, .tag.pending { background: var(--amber-bg); color: var(--amber); }
   .empty { color: var(--muted); padding: 12px 0; }
   [title] { text-decoration-style: dotted; }
+  dialog {
+    border: 1px solid var(--border); border-radius: 12px; padding: 0; width: min(460px, calc(100vw - 32px));
+    background: var(--panel); color: var(--text); box-shadow: 0 12px 40px rgba(0,0,0,.25);
+  }
+  dialog::backdrop { background: rgba(10,14,20,.45); }
+  dialog form { padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
+  dialog h2 { font-size: 15px; margin: 0; }
+  .info { font-size: 12.5px; color: var(--muted); background: var(--panel-2); border-radius: 8px; padding: 8px 10px; min-height: 20px; }
+  .info b { color: var(--text); font-weight: 500; }
+  .coinrow { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
+  .coinrow label.field { flex: 1; min-width: 140px; }
 </style>
 </head>
 <body>
 <header>
-  <h1>EMAx Bot</h1>
+  <h1>Futures Bot</h1>
   <select id="strategy" aria-label="Strategy"></select>
+  <button id="addCoinBtn" type="button">+ เพิ่มเหรียญ</button>
   <span id="symbol" class="mono" style="color:var(--muted)"></span>
   <span id="engineState" class="pill">—</span>
   <span class="spacer"></span>
@@ -123,6 +135,17 @@
 <main>
   <!-- ─── Settings ─────────────────────────────────────────── -->
   <section>
+    <div class="card">
+      <h2>เหรียญ & ขนาดออเดอร์ <span class="hint" id="coinHint"></span></h2>
+      <div class="coinrow">
+        <label class="field"><span class="t">จำนวนต่อไม้ (<span id="qtyUnit">coin</span>)</span>
+          <input type="number" id="qtyInput" min="0" step="any"></label>
+        <button type="button" id="qtySaveBtn">บันทึกขนาด</button>
+        <span id="qtyMsg" class="msg"></span>
+      </div>
+      <div style="color:var(--muted);font-size:12px;margin-top:6px">มีผลกับไม้ถัดไป · leverage / margin mode ใช้ตามที่ตั้งไว้บน Binance ของเหรียญนั้น</div>
+    </div>
+
     <form id="form" autocomplete="off" novalidate>
       <div class="card">
         <div class="master">
@@ -132,8 +155,8 @@
         <div class="grid">
           <label class="field"><span class="t">Strategy type</span>
             <select name="strategy_type">
-              <option value="ema_cross">EMA Cross</option>
-              <option value="macd">MACD 2 TF</option>
+              <option value="macd">MACD + ADX/ATR (ชุดหลัก)</option>
+              <option value="ema_cross">EMA Cross (เดิม)</option>
             </select></label>
           <label class="field"><span class="t" id="intervalLabel">Timeframe</span>
             <select name="interval"></select></label>
@@ -158,7 +181,7 @@
       </div>
 
       <div class="card" data-type="macd">
-        <h2>Ⓜ② MACD Entry / Exit <span class="hint">TF = Timeframe ด้านบน</span></h2>
+        <h2>Ⓜ② MACD Entry / Exit <span class="hint">TF = Timeframe ด้านบน · threshold 0 ใช้ได้ทุกเหรียญ</span></h2>
         <div class="grid">
           <label class="field"><span class="t">Fast</span>
             <input type="number" name="macd_entry_fast" min="1" max="500" step="1"></label>
@@ -309,7 +332,7 @@
 
       <div class="card actions" style="position:sticky;bottom:12px;z-index:4">
         <button type="submit" class="primary" id="saveBtn">บันทึก & รีโหลด engine</button>
-        <button type="button" id="resetBtn">คืนค่า default</button>
+        <button type="button" id="resetBtn">คืนค่าชุดหลัก</button>
         <button type="button" id="revertBtn">ยกเลิกการแก้ไข</button>
         <span id="msg" class="msg"></span>
       </div>
@@ -339,6 +362,31 @@
     </div>
   </section>
 </main>
+
+<dialog id="addDlg">
+  <form id="addForm" method="dialog" autocomplete="off">
+    <h2>เพิ่มเหรียญ Futures</h2>
+    <label class="field"><span class="t">Symbol (USDⓈ-M perpetual)</span>
+      <input type="text" id="addSymbol" class="mono" list="symbolList" placeholder="เช่น SOLUSDT" required></label>
+    <datalist id="symbolList"></datalist>
+    <div class="info" id="addInfo">พิมพ์ชื่อเหรียญเพื่อดูราคาและขั้นต่ำ</div>
+    <div class="coinrow">
+      <label class="field"><span class="t">จำนวนต่อไม้ (<span id="addUnit">coin</span>)</span>
+        <input type="number" id="addQty" min="0" step="any" required></label>
+      <label class="field"><span class="t">หรือใส่เป็น USDT</span>
+        <input type="number" id="addUsdt" min="0" step="any" placeholder="≈ มูลค่า"></label>
+    </div>
+    <label class="field"><span class="t">ชื่อ strategy <small style="font-weight:400;color:var(--muted)">(เว้นว่าง = อัตโนมัติ)</small></span>
+      <input type="text" id="addName" class="mono" pattern="[a-z0-9_\-]{2,40}" placeholder="macd-sol"></label>
+    <label class="toggle" style="padding:0"><input type="checkbox" id="addEnabled">
+      เปิด auto trade ทันที <small>— ใช้ชุดค่าหลัก MACD 5m + ADX + ATR SL</small></label>
+    <div class="actions">
+      <button type="submit" class="primary" id="addSubmit">เพิ่ม</button>
+      <button type="button" id="addCancel">ยกเลิก</button>
+      <span id="addMsg" class="msg"></span>
+    </div>
+  </form>
+</dialog>
 
 <script>
 const INTERVALS = ["1m","3m","5m","15m","30m","1h","2h","4h","1d"];
@@ -415,7 +463,7 @@ async function loadStrategies() {
   let saved = null;
   try { saved = localStorage.getItem("strategy"); } catch {}
   sel.innerHTML = strategies.map((s) =>
-    `<option value="${esc(s.name)}">${esc(s.name)}${s.indicator_type === "macd" ? " [MACD]" : ""}${s.indicator_enabled ? " ●" : ""}</option>`).join("");
+    `<option value="${esc(s.name)}">${s.indicator_enabled ? "● " : ""}${esc(s.symbol)} · ${esc(s.name)}${s.indicator_type === "ema_cross" ? " [EMA]" : ""}</option>`).join("");
   if (saved && strategies.some((s) => s.name === saved)) sel.value = saved;
   await loadSettings();
 }
@@ -424,7 +472,8 @@ async function loadSettings() {
   const name = $("#strategy").value;
   try { localStorage.setItem("strategy", name); } catch {}
   const strat = strategies.find((s) => s.name === name);
-  $("#symbol").textContent = strat ? strat.symbol + (strat.enabled ? "" : " (strategy disabled)") : "";
+  $("#symbol").textContent = strat && !strat.enabled ? "(strategy disabled)" : "";
+  loadCoinCard(strat);
   const res = await api(`/api/indicator-settings/${encodeURIComponent(name)}`);
   current = res.settings; defaults = res.defaults;
   fillForm(current);
@@ -618,6 +667,130 @@ async function refresh() {
     $("#engineState").textContent = "โหลดไม่ได้";
   }
 }
+
+// ─── เหรียญ & ขนาดออเดอร์ ───────────────
+let coinInfo = null;
+const qtyMsg = (t, k) => { $("#qtyMsg").textContent = t; $("#qtyMsg").className = "msg " + (k || ""); };
+
+const fmtPrice = (v) => (v == null ? "—" : v >= 1000 ? Number(v).toFixed(2) : Number(v).toPrecision(6).replace(/\.?0+$/, ""));
+
+function coinHint(info, qty) {
+  if (!info) return "";
+  const usdt = qty > 0 ? ` · ≈ ${fmt(qty * info.price, 2)} ${info.quoteAsset}/ไม้` : "";
+  return `ราคา ${fmtPrice(info.price)} · ขั้นต่ำ ${info.minQty} (step ${info.stepSize}, ≥ ${info.minNotional} ${info.quoteAsset})${usdt}`;
+}
+
+async function loadCoinCard(strat) {
+  coinInfo = null; qtyMsg("");
+  $("#qtyInput").value = strat?.fixed_quantity ?? "";
+  $("#qtyUnit").textContent = strat?.symbol ?? "coin";
+  $("#coinHint").textContent = "";
+  if (!strat) return;
+  try {
+    coinInfo = await api(`/api/symbol-info/${encodeURIComponent(strat.symbol)}`);
+    $("#qtyUnit").textContent = coinInfo.baseAsset;
+    $("#coinHint").textContent = coinHint(coinInfo, Number($("#qtyInput").value));
+  } catch (err) { $("#coinHint").textContent = err.message; }
+}
+$("#qtyInput").oninput = () => { $("#coinHint").textContent = coinHint(coinInfo, Number($("#qtyInput").value)); };
+$("#qtySaveBtn").onclick = async () => {
+  const name = $("#strategy").value;
+  const qty = Number($("#qtyInput").value);
+  try {
+    await api(`/api/strategies/${encodeURIComponent(name)}`, { method: "PATCH", body: JSON.stringify({ fixed_quantity: qty }) });
+    const s = strategies.find((x) => x.name === name);
+    if (s) s.fixed_quantity = qty;
+    qtyMsg("บันทึกแล้ว", "ok");
+  } catch (err) { qtyMsg(err.message, "bad"); }
+};
+
+// ─── เพิ่มเหรียญ ─────────────────────────
+const dlg = $("#addDlg");
+let addInfo = null, symbolsLoaded = false;
+const addMsg = (t, k) => { $("#addMsg").textContent = t; $("#addMsg").className = "msg " + (k || ""); };
+
+$("#addCoinBtn").onclick = async () => {
+  $("#addForm").reset(); addInfo = null; addMsg("");
+  $("#addInfo").textContent = "พิมพ์ชื่อเหรียญเพื่อดูราคาและขั้นต่ำ"; $("#addUnit").textContent = "coin";
+  dlg.showModal();
+  if (!symbolsLoaded) {
+    try {
+      const list = await api("/api/symbols");
+      $("#symbolList").innerHTML = list.map((x) => `<option value="${esc(x.symbol)}">`).join("");
+      symbolsLoaded = true;
+    } catch (err) { addMsg("โหลดรายชื่อเหรียญไม่ได้: " + err.message, "bad"); }
+  }
+};
+$("#addCancel").onclick = () => dlg.close();
+
+let lookupTimer = null;
+$("#addSymbol").oninput = () => {
+  const sym = $("#addSymbol").value.trim().toUpperCase();
+  clearTimeout(lookupTimer); addInfo = null;
+  if (sym.length < 5) return;
+  lookupTimer = setTimeout(async () => {
+    try {
+      const info = await api(`/api/symbol-info/${encodeURIComponent(sym)}`);
+      if ($("#addSymbol").value.trim().toUpperCase() !== sym) return;
+      addInfo = info;
+      $("#addUnit").textContent = info.baseAsset;
+      $("#addName").placeholder = `macd-${info.baseAsset.toLowerCase()}`;
+      renderAddInfo();
+      if (!$("#addQty").value) setQtyFromUsdt(Math.max(info.minNotional * 1.2, info.minQty * info.price));
+    } catch (err) { $("#addInfo").textContent = err.message; }
+  }, 300);
+};
+
+function renderAddInfo() {
+  if (!addInfo) return;
+  const used = addInfo.strategies.length
+    ? `<br><span class="flat">มี strategy ของเหรียญนี้อยู่แล้ว: ${addInfo.strategies.map(esc).join(", ")} — เปิด engine ได้ทีละตัวต่อเหรียญ</span>` : "";
+  $("#addInfo").innerHTML = `<b>${esc(addInfo.symbol)}</b> ${esc(coinHint(addInfo, Number($("#addQty").value)))}${used}`;
+}
+
+// แปลง USDT → จำนวนเหรียญ ปัดขึ้นตาม step ให้ผ่านขั้นต่ำ
+function setQtyFromUsdt(usdt) {
+  if (!addInfo || !(usdt > 0)) return;
+  const step = addInfo.stepSize || addInfo.minQty || 1;
+  const decimals = Math.max(0, Math.round(-Math.log10(step)));
+  let qty = Math.ceil(usdt / addInfo.price / step) * step;
+  qty = Math.max(qty, addInfo.minQty);
+  $("#addQty").value = qty.toFixed(decimals);
+  $("#addUsdt").value = (qty * addInfo.price).toFixed(2);
+  renderAddInfo();
+}
+$("#addUsdt").onchange = () => setQtyFromUsdt(Number($("#addUsdt").value));
+$("#addQty").oninput = () => {
+  if (!addInfo) return;
+  const q = Number($("#addQty").value);
+  $("#addUsdt").value = q > 0 ? (q * addInfo.price).toFixed(2) : "";
+  renderAddInfo();
+};
+
+$("#addForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const body = {
+    symbol: $("#addSymbol").value.trim().toUpperCase(),
+    quantity: Number($("#addQty").value),
+    enabled: $("#addEnabled").checked,
+  };
+  const name = $("#addName").value.trim();
+  if (name) body.name = name;
+  if (!body.symbol || !(body.quantity > 0)) return addMsg("ใส่ symbol และจำนวน", "bad");
+  if (body.enabled && !confirm(`เปิด auto trade ${body.symbol} ทันที?\nengine จะส่งคำสั่งจริงไป Binance เมื่อเกิดสัญญาณ`)) return;
+  $("#addSubmit").disabled = true; addMsg("กำลังเพิ่ม…");
+  try {
+    const res = await api("/api/coins", { method: "POST", body: JSON.stringify(body) });
+    dlg.close();
+    try { localStorage.setItem("strategy", res.name); } catch {}
+    await loadStrategies();
+    setMsg(`เพิ่ม ${body.symbol} (${res.name}) แล้ว${body.enabled ? " — engine กำลัง warm-up" : " — เปิด toggle แล้วกดบันทึกเมื่อพร้อม"}`, "ok");
+  } catch (err) {
+    addMsg(err.message, "bad");
+  } finally {
+    $("#addSubmit").disabled = false;
+  }
+};
 
 loadStrategies().catch((err) => setMsg("โหลดไม่สำเร็จ: " + err.message, "bad"));
 setInterval(() => { if (!document.hidden) refresh(); }, 5000);

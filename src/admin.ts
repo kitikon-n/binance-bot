@@ -1,15 +1,18 @@
+import crypto from "node:crypto";
 import { readFile } from "node:fs/promises";
 import type { FastifyInstance } from "fastify";
 import { supabase } from "./supabase.js";
 import { engineStatus, reloadEngine } from "./engine.js";
-import { VALID_INTERVALS, intervalMs } from "./market/klines.js";
-import { getAccountSummary } from "./binance.js";
+import { VALID_INTERVALS, fetchKlines, intervalMs } from "./market/klines.js";
+import { getAccountSummary, getExchangeSymbols, getPrice, getSymbolInfo, type SymbolInfo } from "./binance.js";
 
-// ค่า default = ค่าเดียวกับ input ใน Pine Script
+// ค่า default = ชุดหลัก "MACD 5m + ADX + ATR" (optimize ETHUSDT 5m ย้อนหลัง 1 ปี, 2026-12)
+// ใช้ได้ทุกเหรียญ: threshold = 0 และ SL คิดเป็น × ATR (ไม่ผูกกับราคา)
+// ค่า EMA Cross = ค่าเดียวกับ input ใน Pine Script
 export const DEFAULT_SETTINGS = {
   enabled: false,
-  strategy_type: "ema_cross",
-  interval: "1m",
+  strategy_type: "macd",
+  interval: "5m",
   ema_fast: 9,
   ema_slow: 21,
   ema_src: "close",
@@ -36,23 +39,23 @@ export const DEFAULT_SETTINGS = {
   allow_long: true,
   allow_short: true,
   // MACD 2 TF (strategy_type = macd) — TF เข้า = interval
-  macd_trend_interval: "15m",
-  macd_trend_fast: 12,
-  macd_trend_slow: 26,
+  macd_trend_interval: "1h",
+  macd_trend_fast: 34,
+  macd_trend_slow: 144,
   macd_trend_signal: 9,
-  macd_entry_fast: 12,
-  macd_entry_slow: 26,
+  macd_entry_fast: 19,
+  macd_entry_slow: 39,
   macd_entry_signal: 9,
-  macd_hist_threshold: 80,
-  macd_pyramid: true,
-  use_adx: false,
+  macd_hist_threshold: 0,
+  macd_pyramid: false,
+  use_adx: true,
   adx_len: 14,
   adx_smooth: 14,
-  adx_min: 20,
+  adx_min: 25,
   adx_di_confirm: true,
-  use_atr_sl: false,
+  use_atr_sl: true,
   atr_len: 14,
-  atr_sl_mult: 2,
+  atr_sl_mult: 4,
   atr_tp_mult: 0,
 };
 
@@ -132,6 +135,37 @@ function validateSettings(b: typeof DEFAULT_SETTINGS): string | null {
   return null;
 }
 
+// ─── เหรียญ / ขนาดออเดอร์ ─────────────────────────────────────
+
+// เหรียญที่เพิ่มได้: USDⓈ-M perpetual ที่ยังเทรดอยู่
+const tradable = (i: SymbolInfo | null): i is SymbolInfo =>
+  !!i && i.status === "TRADING" && i.contractType === "PERPETUAL";
+
+function validateQty(info: SymbolInfo, qty: number, price: number): string | null {
+  if (!(qty > 0)) return "จำนวนต้องมากกว่า 0";
+  if (qty < info.minQty) return `จำนวนขั้นต่ำ ${info.minQty} ${info.baseAsset}`;
+  if (info.stepSize > 0) {
+    const steps = qty / info.stepSize;
+    if (Math.abs(steps - Math.round(steps)) > 1e-6) return `จำนวนต้องเป็นทวีคูณของ ${info.stepSize}`;
+  }
+  if (info.minNotional > 0 && qty * price < info.minNotional)
+    return `มูลค่าต่อไม้ต้อง ≥ ${info.minNotional} ${info.quoteAsset} (ตอนนี้ ≈ ${(qty * price).toFixed(2)})`;
+  return null;
+}
+
+// engine 2 ตัวบน symbol เดียวกันจะแย่ง position ฝั่งเดียวกัน (Hedge Mode ปิดทั้งฝั่ง) → ห้าม
+async function symbolConflict(symbol: string, exceptName: string): Promise<string | null> {
+  const { data: strats } = await supabase.from("strategies").select("name").eq("symbol", symbol).neq("name", exceptName);
+  const names = (strats ?? []).map((s) => s.name);
+  if (!names.length) return null;
+  const { data: running } = await supabase
+    .from("indicator_settings")
+    .select("strategy_name")
+    .in("strategy_name", names)
+    .eq("enabled", true);
+  return running?.length ? running[0].strategy_name : null;
+}
+
 const ADMIN_HTML = new URL("../public/admin.html", import.meta.url);
 
 export async function adminRoutes(fastify: FastifyInstance) {
@@ -143,7 +177,7 @@ export async function adminRoutes(fastify: FastifyInstance) {
   // รายชื่อ strategy (ไม่ส่ง secret ออกไป)
   fastify.get("/api/strategies", async () => {
     const [{ data: strats, error }, { data: settings }] = await Promise.all([
-      supabase.from("strategies").select("name, symbol, enabled").order("name"),
+      supabase.from("strategies").select("name, symbol, enabled, fixed_quantity").order("name"),
       supabase.from("indicator_settings").select("strategy_name, enabled, strategy_type"),
     ]);
     if (error) throw new Error(error.message);
@@ -182,6 +216,12 @@ export async function adminRoutes(fastify: FastifyInstance) {
       const body = req.body;
       const invalid = validateSettings(body);
       if (invalid) return reply.code(400).send({ ok: false, error: invalid });
+      if (body.enabled) {
+        const { data: strat } = await supabase.from("strategies").select("symbol").eq("name", strategy).maybeSingle();
+        const other = strat && (await symbolConflict(strat.symbol, strategy));
+        if (other)
+          return reply.code(409).send({ ok: false, error: `${strat.symbol} มี engine ของ ${other} เปิดอยู่แล้ว — ปิดตัวนั้นก่อน` });
+      }
 
       const { data, error } = await supabase
         .from("indicator_settings")
@@ -195,6 +235,121 @@ export async function adminRoutes(fastify: FastifyInstance) {
 
       await reloadEngine(strategy);
       return { ok: true, settings: data };
+    }
+  );
+
+  // รายชื่อเหรียญ futures ที่เพิ่มได้ (ใช้ทำ autocomplete)
+  fastify.get("/api/symbols", async (_req, reply) => {
+    try {
+      const list = [...(await getExchangeSymbols()).values()].filter(tradable);
+      return list.map((i) => ({ symbol: i.symbol, base: i.baseAsset, quote: i.quoteAsset })).sort((a, b) => a.symbol.localeCompare(b.symbol));
+    } catch (err) {
+      return reply.code(502).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  fastify.get<{ Params: { symbol: string } }>("/api/symbol-info/:symbol", async (req, reply) => {
+    const symbol = req.params.symbol.toUpperCase();
+    const info = await getSymbolInfo(symbol);
+    if (!tradable(info)) return reply.code(404).send({ error: `ไม่พบ ${symbol} ใน USDⓈ-M perpetual ที่เทรดได้` });
+    const price = await getPrice(symbol);
+    const { data: used } = await supabase.from("strategies").select("name").eq("symbol", symbol);
+    return { ...info, price, strategies: (used ?? []).map((s) => s.name) };
+  });
+
+  // เพิ่มเหรียญ: สร้าง strategies + indicator_settings (ชุดค่าหลัก) แล้วเริ่ม engine ถ้าเลือกเปิด
+  fastify.post<{ Body: { symbol: string; quantity: number; name?: string; enabled?: boolean } }>(
+    "/api/coins",
+    {
+      schema: {
+        body: {
+          type: "object",
+          additionalProperties: false,
+          required: ["symbol", "quantity"],
+          properties: {
+            symbol: { type: "string", pattern: "^[A-Za-z0-9]{2,30}$" },
+            quantity: { type: "number", exclusiveMinimum: 0 },
+            name: { type: "string", pattern: "^[a-z0-9_-]{2,40}$" },
+            enabled: bool,
+          },
+        },
+      },
+    },
+    async (req, reply) => {
+      const symbol = req.body.symbol.toUpperCase();
+      const { quantity, enabled = false } = req.body;
+      const fail = (code: number, error: string) => reply.code(code).send({ ok: false, error });
+
+      const info = await getSymbolInfo(symbol);
+      if (!tradable(info)) return fail(400, `ไม่พบ ${symbol} ใน USDⓈ-M perpetual ที่เทรดได้`);
+      const bad = validateQty(info, quantity, await getPrice(symbol));
+      if (bad) return fail(400, bad);
+      // engine ดึงกราฟจาก market data endpoint (mainnet) → ต้องมีข้อมูลด้วย (limit 2: แท่งล่าสุดยังไม่ปิดจะถูกตัด)
+      try {
+        if (!(await fetchKlines(symbol, DEFAULT_SETTINGS.interval, { limit: 2 })).length) throw new Error("no data");
+      } catch {
+        return fail(400, `ดึงกราฟ ${symbol} จาก market data ไม่ได้`);
+      }
+
+      const name = req.body.name || `macd-${info.baseAsset.toLowerCase()}`;
+      const { data: exists } = await supabase.from("strategies").select("name").eq("name", name).maybeSingle();
+      if (exists) return fail(409, `มี strategy ชื่อ ${name} อยู่แล้ว`);
+      if (enabled) {
+        const other = await symbolConflict(symbol, name);
+        if (other) return fail(409, `${symbol} มี engine ของ ${other} เปิดอยู่แล้ว — เพิ่มแบบปิดไว้ก่อน หรือปิดตัวนั้น`);
+      }
+
+      const { error: sErr } = await supabase.from("strategies").insert({
+        name,
+        symbol,
+        enabled: true, // ระดับ processSignal — การเปิด/ปิดเทรดอัตโนมัติคุมด้วย indicator_settings.enabled
+        webhook_secret: crypto.randomBytes(16).toString("hex"),
+        fixed_quantity: quantity,
+      });
+      if (sErr) return fail(400, `สร้าง strategy ไม่สำเร็จ: ${sErr.message}`);
+
+      const { data: settings, error: iErr } = await supabase
+        .from("indicator_settings")
+        .insert({ strategy_name: name, ...DEFAULT_SETTINGS, enabled, updated_at: new Date().toISOString() })
+        .select()
+        .single();
+      if (iErr) {
+        await supabase.from("strategies").delete().eq("name", name);
+        return fail(400, `สร้าง settings ไม่สำเร็จ: ${iErr.message}`);
+      }
+
+      if (enabled) await reloadEngine(name);
+      return { ok: true, name, settings };
+    }
+  );
+
+  // แก้ขนาดออเดอร์ต่อไม้ (strategies.fixed_quantity) — มีผลกับไม้ถัดไป
+  fastify.patch<{ Params: { name: string }; Body: { fixed_quantity: number } }>(
+    "/api/strategies/:name",
+    {
+      schema: {
+        body: {
+          type: "object",
+          additionalProperties: false,
+          required: ["fixed_quantity"],
+          properties: { fixed_quantity: { type: "number", exclusiveMinimum: 0 } },
+        },
+      },
+    },
+    async (req, reply) => {
+      const { data: strat } = await supabase.from("strategies").select("symbol").eq("name", req.params.name).maybeSingle();
+      if (!strat) return reply.code(404).send({ ok: false, error: "ไม่พบ strategy" });
+      const info = await getSymbolInfo(strat.symbol);
+      if (info) {
+        const bad = validateQty(info, req.body.fixed_quantity, await getPrice(strat.symbol));
+        if (bad) return reply.code(400).send({ ok: false, error: bad });
+      }
+      const { error } = await supabase
+        .from("strategies")
+        .update({ fixed_quantity: req.body.fixed_quantity })
+        .eq("name", req.params.name);
+      if (error) return reply.code(400).send({ ok: false, error: error.message });
+      return { ok: true };
     }
   );
 

@@ -127,19 +127,59 @@ export async function placeFuturesOrder(
 // ตั้งแต่ 2025-12-09 STOP_MARKET ต้องส่งผ่าน /fapi/v1/algoOrder
 // (/fapi/v1/order จะตอบ -4120) และแก้ไข order ที่ยังไม่ trigger ไม่ได้ → ต้องวางใหม่แล้วยกเลิกตัวเก่า
 
-const tickCache = new Map<string, number>();
+// ─── exchangeInfo (ของ endpoint ที่เทรดจริง) — cache 1 ชม. ─────────
 
-async function getTickSize(symbol: string): Promise<number> {
-  const cached = tickCache.get(symbol);
-  if (cached) return cached;
+export interface SymbolInfo {
+  symbol: string;
+  status: string;
+  contractType: string;
+  baseAsset: string;
+  quoteAsset: string;
+  tickSize: number;
+  stepSize: number; // MARKET_LOT_SIZE (fallback LOT_SIZE)
+  minQty: number;
+  minNotional: number;
+}
+
+let exchangeCache: { at: number; map: Map<string, SymbolInfo> } | null = null;
+
+export async function getExchangeSymbols(): Promise<Map<string, SymbolInfo>> {
+  if (exchangeCache && Date.now() - exchangeCache.at < 3_600_000) return exchangeCache.map;
   const res = await fetch(`${BINANCE_BASE_URL}/fapi/v1/exchangeInfo`);
   if (!res.ok) throw new Error(`exchangeInfo HTTP ${res.status}`);
   const info = await res.json();
+  const map = new Map<string, SymbolInfo>();
   for (const s of info.symbols ?? []) {
-    const f = s.filters?.find((x: any) => x.filterType === "PRICE_FILTER");
-    if (f) tickCache.set(s.symbol, parseFloat(f.tickSize));
+    const filter = (t: string) => s.filters?.find((x: any) => x.filterType === t) ?? {};
+    const lot = filter("MARKET_LOT_SIZE").stepSize ? filter("MARKET_LOT_SIZE") : filter("LOT_SIZE");
+    map.set(s.symbol, {
+      symbol: s.symbol,
+      status: s.status,
+      contractType: s.contractType,
+      baseAsset: s.baseAsset,
+      quoteAsset: s.quoteAsset,
+      tickSize: parseFloat(filter("PRICE_FILTER").tickSize) || 0,
+      stepSize: parseFloat(lot.stepSize) || 0,
+      minQty: parseFloat(lot.minQty) || 0,
+      minNotional: parseFloat(filter("MIN_NOTIONAL").notional) || 0,
+    });
   }
-  const tick = tickCache.get(symbol);
+  exchangeCache = { at: Date.now(), map };
+  return map;
+}
+
+export async function getSymbolInfo(symbol: string): Promise<SymbolInfo | null> {
+  return (await getExchangeSymbols()).get(symbol) ?? null;
+}
+
+export async function getPrice(symbol: string): Promise<number> {
+  const res = await fetch(`${BINANCE_BASE_URL}/fapi/v1/ticker/price?symbol=${encodeURIComponent(symbol)}`);
+  if (!res.ok) throw new Error(`ticker/price HTTP ${res.status}`);
+  return parseFloat((await res.json()).price);
+}
+
+async function getTickSize(symbol: string): Promise<number> {
+  const tick = (await getSymbolInfo(symbol))?.tickSize;
   if (!tick) throw new Error(`tickSize not found for ${symbol}`);
   return tick;
 }

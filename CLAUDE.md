@@ -46,7 +46,7 @@ No test suite exists. Validate changes by running `npm run dev` and sending test
 | `src/indicators/macd.ts` | `Macd` (ta.macd), `MacdTrendFilter`, `MacdStrategy` (uses `Dmi` = ta.dmi, `Atr` from `ta.ts`) |
 | `src/indicators/ta.ts` | Streaming EMA/SMA/RMA/ATR/pivot matching Pine seeding |
 | `src/market/klines.ts` | Binance kline REST backfill + combined WS stream (closed bars only, reconnect + gap fill) |
-| `src/admin.ts` | `/admin` page + `/api/strategies`, `/api/indicator-settings/:strategy`, `/api/engine/status`, `/api/signals/recent` |
+| `src/admin.ts` | `/admin` page + `/api/strategies` (GET, PATCH `:name` = `fixed_quantity`), `/api/indicator-settings/:strategy`, `/api/coins` (POST: add any USDⓈ-M perpetual → creates `strategies` + `indicator_settings` with `DEFAULT_SETTINGS`), `/api/symbols`, `/api/symbol-info/:symbol`, `/api/engine/status`, `/api/signals/recent`. `DEFAULT_SETTINGS` = main set (MACD 5m, trend 1h 34/144/9, entry 19/39/9, ADX ≥ 25 + DI, ATR SL ×4, no pyramiding). Only one engine-enabled strategy per symbol (409 otherwise) |
 
 **Trade flow in `processor.ts`:**
 1. Insert raw signal into `signals` table
