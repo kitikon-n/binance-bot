@@ -75,7 +75,7 @@ export class MacdRunner implements Runner {
       for (const b of entryBars) this.applyEntry(b);
       if (this.stopped) return;
 
-      // 2) position จริงบน Binance สำคัญกว่า state จาก replay (ไม่มี SL → ต้องปิดให้ได้)
+      // 2) position จริงบน Binance สำคัญกว่า state จาก replay (SL อาจโดนไปแล้ว / ไม่มี SL → ต้องปิดให้ได้)
       try {
         const { longAmt, shortAmt } = await getPositions(this.symbol);
         this.strat.syncPositions(longAmt > 0, shortAmt > 0);
@@ -224,8 +224,11 @@ export class MacdRunner implements Runner {
     const age = Date.now() - bar.closeTime;
     const stale = age > this.entryMs + 30_000;
 
+    const { long, short } = this.strat.levels;
     for (const { action, reason } of actions) {
       const isClose = action.startsWith("close");
+      // เปิดไม้ + use_atr_sl → processSignal วาง STOP_MARKET ที่ levels.sl บน Binance
+      const levels = isClose ? undefined : (action === "open_long" ? long : short) ?? undefined;
       // แท่งเก่า: ไม่เปิดไม้ใหม่ แต่ยังปิดไม้ (ไม่มี SL → ปิดช้าดีกว่าไม่ปิด)
       const skip = stale && !isClose;
       const note = stale ? `stale (${Math.round(age / 1000)}s)${skip ? " — not sent" : ""}` : undefined;
@@ -241,7 +244,7 @@ export class MacdRunner implements Runner {
         continue;
       }
 
-      this.log(`${action} @ ${bar.close}${reason ? ` (${reason})` : ""}`);
+      this.log(`${action} @ ${bar.close}${reason ? ` (${reason})` : ""}${levels ? ` SL ${levels.sl.toFixed(4)}` : ""}`);
       await processSignal({
         strategy: this.settings.strategy_name,
         secret: this.secret,
@@ -252,6 +255,7 @@ export class MacdRunner implements Runner {
         bar_time: new Date(bar.openTime).toISOString(),
         price: bar.close,
         close_reason: reason ?? null,
+        levels,
       });
     }
   }

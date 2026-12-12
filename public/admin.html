@@ -171,8 +171,44 @@
         </div>
         <div style="color:var(--muted);font-size:12.5px;margin-top:8px">
           เข้า: Histogram ตัดขึ้นถึง ≥ +threshold และ trend UP → LONG / ตัดลงถึง ≤ −threshold และ trend DOWN → SHORT (ซ้อนไม้ได้)<br>
-          ออก: MACD Line วิ่งลงใต้ 0 → ปิด LONG ทั้งหมด / วิ่งขึ้นเหนือ 0 → ปิด SHORT ทั้งหมด<br>
-          <span class="flat">ไม่มี SL บน Binance</span></div>
+          ออก: MACD Line วิ่งลงใต้ 0 → ปิด LONG ทั้งหมด / วิ่งขึ้นเหนือ 0 → ปิด SHORT ทั้งหมด</div>
+        <div class="grid" style="margin-top:8px">
+          <label class="toggle"><input type="checkbox" name="macd_pyramid">
+            ซ้อนไม้ได้ <small>— ปิด = ถือฝั่งละไม้เดียว</small></label>
+        </div>
+      </div>
+
+      <div class="card" data-type="macd">
+        <h2>Ⓜ③ ADX Filter <span class="hint">ta.dmi บน TF สัญญาณเข้า</span></h2>
+        <div class="grid">
+          <label class="toggle"><input type="checkbox" name="use_adx">
+            เข้าเฉพาะตอน trend แรง <small>— ADX ต่ำ = sideway, MACD หลอกบ่อย</small></label>
+          <label class="field"><span class="t">DI length</span>
+            <input type="number" name="adx_len" min="1" max="500" step="1"></label>
+          <label class="field"><span class="t">ADX smoothing</span>
+            <input type="number" name="adx_smooth" min="1" max="500" step="1"></label>
+          <label class="field" title="ทั่วไป 20–25 = เริ่มมี trend"><span class="t">ADX ≥</span>
+            <input type="number" name="adx_min" min="0" max="100" step="0.5"></label>
+          <label class="toggle"><input type="checkbox" name="adx_di_confirm">
+            DI ต้องตรงทิศ <small>— LONG: +DI &gt; −DI / SHORT: −DI &gt; +DI</small></label>
+        </div>
+      </div>
+
+      <div class="card" data-type="macd">
+        <h2>Ⓜ④ ATR SL / TP <span class="hint">คิดจาก ATR ของแท่งที่เข้า</span></h2>
+        <div class="grid">
+          <label class="toggle"><input type="checkbox" name="use_atr_sl">
+            ใช้ SL/TP จาก ATR <small>— SL วางเป็น STOP_MARKET บน Binance</small></label>
+          <label class="field"><span class="t">ATR length</span>
+            <input type="number" name="atr_len" min="1" max="500" step="1"></label>
+          <label class="field"><span class="t">SL = ATR ×</span>
+            <input type="number" name="atr_sl_mult" min="0.1" max="50" step="0.1"></label>
+          <label class="field" title="0 = ไม่มี TP (ออกด้วย MACD หรือ SL)"><span class="t">TP = ATR × (0 = ปิด)</span>
+            <input type="number" name="atr_tp_mult" min="0" max="100" step="0.1"></label>
+        </div>
+        <div style="color:var(--muted);font-size:12.5px;margin-top:8px">
+          ซ้อนไม้: SL/TP ใช้ของไม้ล่าสุด (SL บน Binance ปิดทั้งฝั่ง) · TP ปิดด้วย MARKET ตอนแท่งปิด ·
+          ปิด toggle = <span class="flat">ไม่มี SL บน Binance</span></div>
       </div>
 
       <div class="card" data-type="ema_cross">
@@ -484,6 +520,14 @@ function macdTrendCell(t) {
 }
 const signed = (v, d = 2) => (v == null ? "—" : `<span class="${v > 0 ? "up" : v < 0 ? "down" : ""}">${fmt(v, d)}</span>`);
 
+function macdLevelBox(title, lv, cls) {
+  if (!lv) return `<div class="lv"><h3>${title}</h3><div style="color:var(--muted)">ไม่มี position / ไม่มี SL</div></div>`;
+  return `<div class="lv"><h3 class="${cls}">${title}</h3>
+    <div class="row"><span>Entry (ไม้ล่าสุด)</span><span class="mono">${fmt(lv.entry)}</span></div>
+    <div class="row"><span>SL</span><span class="mono down">${fmt(lv.sl)}</span></div>
+    <div class="row"><span>TP</span><span class="mono up">${lv.tp == null ? "—" : fmt(lv.tp)}</span></div></div>`;
+}
+
 function renderMacd(i, errHtml) {
   $("#dash").innerHTML = errHtml + (!i ? "" : `
     <div class="stats">
@@ -494,9 +538,12 @@ function renderMacd(i, errHtml) {
       <div class="stat"><div class="k">Entry MACD / Signal</div><div class="v mono">${signed(i.macd)} / ${signed(i.signal)}</div></div>
       <div class="stat"><div class="k">Entry Histogram (±${fmt(i.threshold, 2)})</div><div class="v mono">${signed(i.hist)}${
         i.hist != null && Math.abs(i.hist) >= i.threshold ? ' <span class="tag blocked">≥ threshold</span>' : ""}</div></div>
+      <div class="stat"><div class="k">ADX (+DI / −DI)</div><div class="v mono">${fmt(i.adx, 1)} <span style="font-size:13px"><span class="up">${fmt(i.plusDi, 1)}</span> / <span class="down">${fmt(i.minusDi, 1)}</span></span></div></div>
+      <div class="stat"><div class="k">ATR</div><div class="v mono">${fmt(i.atr)}</div></div>
       <div class="stat"><div class="k">ไม้ซ้อน LONG / SHORT</div><div class="v mono"><span class="up">${i.longCount}</span> / <span class="down">${i.shortCount}</span></div></div>
       <div class="stat"><div class="k">เข้า / ออก</div><div class="v mono">${i.entries} / ${i.exits}</div></div>
     </div>
+    ${i.long || i.short ? `<div class="levels">${macdLevelBox("LONG", i.long, "up")}${macdLevelBox("SHORT", i.short, "down")}</div>` : ""}
     <div style="color:var(--muted);font-size:12px;margin-top:8px">เข้า/ออกนับรวมช่วง warm-up ย้อนหลัง · ไม้ซ้อนตาม engine (sync กับ Binance ตอนเริ่ม)</div>`);
 }
 

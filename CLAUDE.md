@@ -9,6 +9,8 @@ npm install        # Install dependencies
 npm run dev        # Dev mode with tsx watch + auto-reload
 npm run build      # Compile TypeScript → dist/
 npm start          # Run compiled output (production)
+npm run optimize:macd <strategy> interval=5m days=365 test-days=90   # MACD(+ADX/ATR) grid search, train/test split
+npm run backtest:macd <strategy> interval=5m use_adx=true ...        # single MACD backtest with overrides
 ```
 
 No test suite exists. Validate changes by running `npm run dev` and sending test webhook payloads.
@@ -40,8 +42,8 @@ No test suite exists. Validate changes by running `npm run dev` and sending test
 | `src/supabase.ts` | Supabase client singleton |
 | `src/engine.ts` | One runner per enabled `indicator_settings` row (`strategy_type` picks `StrategyRunner` = EMA Cross or `MacdRunner`): warm-up replay → live closed bars → `processSignal()`; `reloadEngine()` on settings save |
 | `src/indicators/emaCross.ts` | Pine port: EMA cross + slope/ATR + volume + BTC pivot bias (`HtfBias`) + fixed-RR SL/TP close state + optional breakeven SL move (`use_breakeven`, `sql/002_breakeven.sql`) |
-| `src/macdRunner.ts` | Runner for `strategy_type = 'macd'` rows: trend from `macd_trend_interval` Signal Line (rising & >0 = LONG only, falling & <0 = SHORT only), entries when the `interval` Histogram crosses ±`macd_hist_threshold` (pyramiding allowed, no SL), close all LONG/SHORT when the MACD Line is falling below / rising above 0. Syncs open positions from Binance after warm-up; stale-bar closes are still sent (`sql/003_macd.sql`) |
-| `src/indicators/macd.ts` | `Macd` (ta.macd), `MacdTrendFilter`, `MacdStrategy` |
+| `src/macdRunner.ts` | Runner for `strategy_type = 'macd'` rows: trend from `macd_trend_interval` Signal Line (rising & >0 = LONG only, falling & <0 = SHORT only), entries when the `interval` Histogram crosses ±`macd_hist_threshold` (pyramiding allowed, no SL), close all LONG/SHORT when the MACD Line is falling below / rising above 0. Optional ADX filter (`use_adx`: ADX ≥ `adx_min`, `adx_di_confirm` = DI in trade direction), ATR SL/TP (`use_atr_sl`: SL = entry ∓ `atr_sl_mult`×ATR placed as STOP_MARKET on Binance via `levels.sl`, TP = `atr_tp_mult`×ATR closed at bar close, 0 = off), `macd_pyramid` toggles stacking. Syncs open positions from Binance after warm-up; stale-bar closes are still sent (`sql/003_macd.sql`, `sql/004_macd_adx_atr.sql`) |
+| `src/indicators/macd.ts` | `Macd` (ta.macd), `MacdTrendFilter`, `MacdStrategy` (uses `Dmi` = ta.dmi, `Atr` from `ta.ts`) |
 | `src/indicators/ta.ts` | Streaming EMA/SMA/RMA/ATR/pivot matching Pine seeding |
 | `src/market/klines.ts` | Binance kline REST backfill + combined WS stream (closed bars only, reconnect + gap fill) |
 | `src/admin.ts` | `/admin` page + `/api/strategies`, `/api/indicator-settings/:strategy`, `/api/engine/status`, `/api/signals/recent` |

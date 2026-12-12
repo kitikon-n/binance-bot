@@ -44,6 +44,16 @@ export const DEFAULT_SETTINGS = {
   macd_entry_slow: 26,
   macd_entry_signal: 9,
   macd_hist_threshold: 80,
+  macd_pyramid: true,
+  use_adx: false,
+  adx_len: 14,
+  adx_smooth: 14,
+  adx_min: 20,
+  adx_di_confirm: true,
+  use_atr_sl: false,
+  atr_len: 14,
+  atr_sl_mult: 2,
+  atr_tp_mult: 0,
 };
 
 const int = (minimum: number, maximum: number) => ({ type: "integer", minimum, maximum });
@@ -91,6 +101,16 @@ const settingsSchema = {
     macd_entry_slow: int(1, 500),
     macd_entry_signal: int(1, 500),
     macd_hist_threshold: numb(0, 1_000_000),
+    macd_pyramid: bool,
+    use_adx: bool,
+    adx_len: int(1, 500),
+    adx_smooth: int(1, 500),
+    adx_min: numb(0, 100),
+    adx_di_confirm: bool,
+    use_atr_sl: bool,
+    atr_len: int(1, 500),
+    atr_sl_mult: numb(0.1, 50),
+    atr_tp_mult: numb(0, 100),
   },
 };
 
